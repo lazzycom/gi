@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: klein-giveaways
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: BOT_TOKEN
+        sync: false
+      - key: CHANNEL_ID
+        sync: false
+      # Необязательные:
+      # - key: MINIAPP_SHORTNAME   (short name из BotFather /newapp)
+      # - key: EXTRA_ADMIN_IDS     (доп. админы через запятую)
+      # - key: DATA_DIR            (/data, если подключён Persistent Disk)
