@@ -59,6 +59,10 @@ else:
 
 KYIV = ZoneInfo("Europe/Kyiv")
 MSK = ZoneInfo("Europe/Moscow")
+# В каком часовом поясе админ вводит время (переменная INPUT_TZ: "MSK" по умолчанию или "KYIV")
+INPUT_TZ_NAME = os.getenv("INPUT_TZ", "MSK").strip().upper()
+INPUT_TZ = KYIV if INPUT_TZ_NAME in ("KYIV", "KIEV", "KYIV") else MSK
+INPUT_TZ_LABEL = "Киеву" if INPUT_TZ is KYIV else "Москве (МСК)"
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -85,7 +89,9 @@ def esc(s) -> str:
 def fmt_dt(ts: int) -> str:
     k = datetime.fromtimestamp(ts, KYIV)
     m = datetime.fromtimestamp(ts, MSK)
-    return f"{k:%d.%m.%Y %H:%M} (Киев) / {m:%H:%M} (МСК)"
+    if INPUT_TZ is KYIV:
+        return f"{k:%d.%m.%Y %H:%M} (Киев) / {m:%H:%M} (МСК)"
+    return f"{m:%d.%m.%Y %H:%M} (МСК) / {k:%H:%M} (Киев)"
 
 
 def user_fullname(u: dict) -> str:
@@ -263,7 +269,7 @@ def admin_help() -> str:
         "1️⃣ Название приза (например: <i>Plush Pepe NFT</i>)\n"
         "2️⃣ Количество победителей — целое число больше 0\n"
         "3️⃣ Фото NFT — отправьте как <b>фото</b> (не файлом)\n"
-        "4️⃣ Время публикации: «Сейчас» или дата <code>ДД.ММ.ГГГГ ЧЧ:ММ</code> по Киеву, например <code>20.12.2026 19:00</code>\n"
+        f"4️⃣ Время публикации: «Сейчас» или дата <code>ДД.ММ.ГГГГ ЧЧ:ММ</code> по {INPUT_TZ_LABEL}, например <code>20.12.2026 19:00</code>\n"
         "5️⃣ Длительность: 15 мин / 1 ч / 3 ч / 24 ч или своё значение в минутах\n"
         "6️⃣ Проверьте предпросмотр и нажмите «✅ Запустить»\n\n"
         "<b>Что происходит дальше</b>\n"
@@ -298,7 +304,7 @@ user_router = Router()
 
 def parse_dt(text: str) -> int | None:
     try:
-        d = datetime.strptime(text.strip(), "%d.%m.%Y %H:%M").replace(tzinfo=KYIV)
+        d = datetime.strptime(text.strip(), "%d.%m.%Y %H:%M").replace(tzinfo=INPUT_TZ)
         return int(d.timestamp())
     except ValueError:
         return None
@@ -390,7 +396,7 @@ async def cb_start_custom(cb: CallbackQuery, state: FSMContext):
     await state.set_state(Create.start_time)
     await cb.answer()
     await cb.message.answer(
-        "Введите дату и время публикации по Киеву в формате <code>ДД.ММ.ГГГГ ЧЧ:ММ</code>\nнапример <code>20.12.2026 19:00</code>"
+        f"Введите дату и время публикации по {INPUT_TZ_LABEL} в формате <code>ДД.ММ.ГГГГ ЧЧ:ММ</code>\nнапример <code>20.12.2026 19:00</code>"
     )
 
 
