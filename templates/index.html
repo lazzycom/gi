@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Klein Giveaways</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{
+  --bg:#0a0c14; --text:#f3f5ff; --muted:#8e94b0;
+  --glass:rgba(255,255,255,.06); --glass-b:rgba(255,255,255,.12);
+  --accent:#7c5cff; --accent2:#35c4ff; --gold:#ffc83d; --glow:#7c5cff; --ok:#34d399;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;overscroll-behavior:none}
+body{min-height:100vh;background:
+  radial-gradient(700px 400px at 15% -10%,rgba(124,92,255,.28),transparent 60%),
+  radial-gradient(600px 400px at 100% 10%,rgba(53,196,255,.18),transparent 60%),
+  var(--bg);background-attachment:fixed}
+#app{max-width:460px;margin:0 auto;padding:16px 16px calc(110px + env(safe-area-inset-bottom))}
+.brand{display:flex;justify-content:center;margin-bottom:14px}
+.brand span{padding:6px 14px;border-radius:999px;background:var(--glass);border:1px solid var(--glass-b);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.brand b{color:var(--text)}
+.glass{background:var(--glass);border:1px solid var(--glass-b);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-radius:24px}
+
+.banner{display:none;margin-bottom:14px;padding:14px 16px;border-radius:18px;text-align:center;font-weight:700;color:#2b1d00;background:linear-gradient(120deg,#ffe27a,#ffb400,#ffe27a);background-size:200% 100%;animation:shine 2.4s linear infinite;box-shadow:0 0 30px rgba(255,200,61,.55)}
+@keyframes shine{to{background-position:-200% 0}}
+
+.card{padding:18px;text-align:center;animation:rise .6s ease both}
+@keyframes rise{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+.stage{perspective:900px}
+.frame{position:relative;border-radius:22px;padding:3px;background:linear-gradient(135deg,var(--glow),transparent 45%,var(--glow));box-shadow:0 0 32px var(--glow),0 0 90px -10px var(--glow);transition:transform .15s ease-out,box-shadow .4s;transform-style:preserve-3d;animation:pulse 3.2s ease-in-out infinite}
+@keyframes pulse{50%{box-shadow:0 0 46px var(--glow),0 0 120px -6px var(--glow)}}
+.frame img{display:block;width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:19px;background:#12152288}
+.frame::after{content:"";position:absolute;inset:3px;border-radius:19px;background:linear-gradient(115deg,transparent 35%,rgba(255,255,255,.18) 50%,transparent 65%);background-size:250% 100%;animation:sweep 4s ease-in-out infinite;pointer-events:none}
+@keyframes sweep{0%{background-position:150% 0}60%,100%{background-position:-100% 0}}
+.prize{margin:18px 0 8px;font-size:22px;font-weight:800;line-height:1.2;word-break:break-word}
+.badge{display:inline-block;padding:7px 14px;border-radius:999px;font-size:13px;font-weight:600;background:linear-gradient(120deg,var(--accent),var(--accent2));box-shadow:0 6px 20px rgba(124,92,255,.4)}
+
+.timer{margin-top:14px;padding:16px 10px}
+.timer .cap{font-size:12px;color:var(--muted);letter-spacing:.12em;text-transform:uppercase;margin-bottom:10px}
+.cells{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.cell{padding:10px 0;border-radius:16px;background:rgba(255,255,255,.05);border:1px solid var(--glass-b)}
+.cell b{display:block;font-size:26px;font-variant-numeric:tabular-nums}
+.cell i{font-style:normal;font-size:11px;color:var(--muted)}
+.done{font-size:18px;font-weight:700;padding:6px 0}
+
+.stats{margin-top:12px;padding:14px 16px;display:flex;align-items:center;justify-content:space-between}
+.stats .l{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:14px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--ok);box-shadow:0 0 10px var(--ok);animation:blink 1.6s infinite}
+@keyframes blink{50%{opacity:.35}}
+.stats b{font-size:22px;font-variant-numeric:tabular-nums}
+
+.section{margin-top:12px;padding:16px}
+.section h3{margin:0 0 12px;font-size:16px}
+.row{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid rgba(255,255,255,.06)}
+.row:first-of-type{border-top:0}
+.av{width:40px;height:40px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:700;font-size:15px;color:#fff}
+.who{min-width:0;flex:1}
+.who b{display:block;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.who span{font-size:12.5px;color:var(--muted)}
+.place{font-size:13px;font-weight:700;white-space:nowrap}
+.row.me{background:rgba(255,200,61,.08);border-radius:14px;padding-left:8px;padding-right:8px}
+
+.acc{width:100%;display:flex;justify-content:space-between;align-items:center;background:none;border:0;color:var(--text);font-size:16px;font-weight:700;padding:0;cursor:pointer}
+.acc .arr{transition:transform .25s}
+.acc.open .arr{transform:rotate(180deg)}
+.plist{max-height:0;overflow:hidden;transition:max-height .35s ease}
+.empty{color:var(--muted);font-size:14px;padding:6px 0}
+
+.bar{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(to top,var(--bg) 60%,transparent)}
+.bar>div{max-width:460px;margin:0 auto}
+button.main{width:100%;padding:17px;border:0;border-radius:18px;font-size:17px;font-weight:700;color:#fff;cursor:pointer;background:linear-gradient(120deg,var(--accent),var(--accent2));box-shadow:0 10px 30px rgba(124,92,255,.45);transition:transform .15s,opacity .2s}
+button.main:active{transform:scale(.97)}
+button.main:disabled{opacity:.6;cursor:default;box-shadow:none}
+button.main.ok{background:linear-gradient(120deg,#10b981,#34d399);color:#04281b}
+
+.modal{position:fixed;inset:0;display:none;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.6);backdrop-filter:blur(4px);z-index:20;padding:16px}
+.modal.show{display:flex}
+.sheet{width:100%;max-width:460px;padding:24px;text-align:center;background:rgba(20,23,38,.92);animation:rise .3s ease both}
+.sheet h2{margin:6px 0 8px}
+.sheet p{color:var(--muted);margin:0 0 18px;font-size:15px}
+.sheet button{margin-top:10px}
+button.ghost{width:100%;padding:14px;border-radius:16px;background:var(--glass);border:1px solid var(--glass-b);color:var(--text);font-size:15px;cursor:pointer}
+
+#confetti{position:fixed;inset:0;pointer-events:none;z-index:30}
+.toast{position:fixed;left:50%;top:18px;transform:translate(-50%,-80px);padding:12px 18px;border-radius:14px;background:rgba(30,34,54,.96);border:1px solid var(--glass-b);z-index:40;transition:transform .35s;max-width:90%;font-size:14px}
+.toast.show{transform:translate(-50%,0)}
+.msg{padding:60px 20px;text-align:center;color:var(--muted)}
+.skeleton{height:420px;border-radius:24px;background:linear-gradient(100deg,rgba(255,255,255,.04) 30%,rgba(255,255,255,.1) 50%,rgba(255,255,255,.04) 70%);background-size:300% 100%;animation:sk 1.4s linear infinite}
+@keyframes sk{to{background-position:-300% 0}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="brand"><span><b>Klein</b> Giveaways</span></div>
+  <div id="banner" class="banner">🎉 Поздравляем! Вы выиграли!</div>
+  <div id="root"><div class="skeleton"></div></div>
+</div>
+<div class="bar" id="bar" style="display:none"><div><button class="main" id="joinBtn"></button></div></div>
+
+<div class="modal" id="modal">
+  <div class="sheet glass">
+    <div style="font-size:44px">📣</div>
+    <h2>Подпишитесь на канал</h2>
+    <p>Чтобы участвовать в розыгрыше, нужно быть подписанным на наш канал.</p>
+    <button class="main" id="subBtn">Подписаться на канал</button>
+    <button class="ghost" id="subCheck">Я подписался — проверить</button>
+    <button class="ghost" id="subClose" style="margin-top:8px">Закрыть</button>
+  </div>
+</div>
+<canvas id="confetti"></canvas>
+<div class="toast" id="toast"></div>
+
+<script>
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); try { tg.setHeaderColor('#0a0c14'); tg.setBackgroundColor('#0a0c14'); } catch(e){} }
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const qs = new URLSearchParams(location.search);
+let gid = (qs.get('giveaway_id') || (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '').replace(/\D/g, '');
+
+let G = null, offset = 0, joining = false, lastImg = '', channelUrl = '', built = false, me = 0;
+if (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) me = tg.initDataUnsafe.user.id;
+
+async function api(path, opt = {}) {
+  const r = await fetch(path, Object.assign({}, opt, {
+    headers: Object.assign({'Content-Type': 'application/json', 'X-Init-Data': (tg && tg.initData) || ''}, opt.headers || {})
+  }));
+  let d = {}; try { d = await r.json(); } catch (e) {}
+  if (!r.ok) { const err = new Error(d.detail || 'Ошибка'); err.status = r.status; throw err; }
+  return d;
+}
+
+function toast(t) {
+  const el = $('toast'); el.textContent = t; el.classList.add('show');
+  clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.remove('show'), 2800);
+}
+
+function avatar(u) {
+  const name = (u.name || '?').trim();
+  const ini = (name[0] || '?').toUpperCase();
+  const h = (u.user_id * 47) % 360;
+  return `<div class="av" style="background:linear-gradient(135deg,hsl(${h},70%,55%),hsl(${(h+50)%360},70%,40%))">${esc(ini)}</div>`;
+}
+const PLACE = {1:'🥇 1 место', 2:'🥈 2 место', 3:'🥉 3 место'};
+
+function skeleton() {
+  $('root').innerHTML = `
+  <div class="card glass">
+    <div class="stage"><div class="frame" id="frame"><img id="nft" alt="NFT"></div></div>
+    <div class="prize" id="prize"></div>
+    <span class="badge" id="badge"></span>
+  </div>
+  <div class="timer glass" id="timerBox"></div>
+  <div class="stats glass"><div class="l"><span class="dot"></span>Участников</div><b id="count">0</b></div>
+  <div class="section glass" id="winBox" style="display:none"><h3>🏆 Победители</h3><div id="winList"></div></div>
+  <div class="section glass">
+    <button class="acc" id="acc"><span>👥 Список участников</span><span class="arr">⌄</span></button>
+    <div class="plist" id="plist"><div id="plistIn" style="padding-top:10px"></div></div>
+  </div>`;
+  built = true;
+  const acc = $('acc'), pl = $('plist');
+  acc.onclick = () => {
+    acc.classList.toggle('open');
+    pl.style.maxHeight = acc.classList.contains('open') ? pl.scrollHeight + 'px' : '0';
+  };
+  // параллакс / наклон
+  const frame = $('frame');
+  const move = e => {
+    const r = frame.getBoundingClientRect();
+    const p = e.touches ? e.touches[0] : e;
+    const x = (p.clientX - r.left) / r.width - .5, y = (p.clientY - r.top) / r.height - .5;
+    frame.style.transform = `rotateY(${x * 16}deg) rotateX(${-y * 16}deg) scale(1.02)`;
+  };
+  const reset = () => frame.style.transform = '';
+  frame.addEventListener('pointermove', move);
+  frame.addEventListener('touchmove', move, {passive: true});
+  ['pointerleave', 'touchend', 'pointerup'].forEach(ev => frame.addEventListener(ev, reset));
+  const img = $('nft');
+  img.onload = () => glowFrom(img);
+  img.onerror = () => { if (!img.dataset.fb) { img.dataset.fb = '1'; img.src = `/api/giveaway/${gid}/image?t=${Date.now()}`; } };
+}
+
+function glowFrom(img) {
+  try {
+    const c = document.createElement('canvas'); c.width = c.height = 24;
+    const x = c.getContext('2d'); x.drawImage(img, 0, 0, 24, 24);
+    const d = x.getImageData(0, 0, 24, 24).data;
+    let r = 0, g = 0, b = 0, w = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const mx = Math.max(d[i], d[i+1], d[i+2]), mn = Math.min(d[i], d[i+1], d[i+2]);
+      const sat = (mx - mn) / (mx || 1), wt = .1 + sat * sat * 3 + (mx > 60 ? .2 : 0);
+      r += d[i] * wt; g += d[i+1] * wt; b += d[i+2] * wt; w += wt;
+    }
+    r /= w; g /= w; b /= w;
+    const m = Math.max(r, g, b) || 1, k = 235 / m;   // подтягиваем яркость для неона
+    document.documentElement.style.setProperty('--glow', `rgb(${Math.min(255, r*k)|0},${Math.min(255, g*k)|0},${Math.min(255, b*k)|0})`);
+  } catch (e) {}
+}
+
+function nowMs() { return Date.now() + offset; }
+
+function render() {
+  if (!G) return;
+  if (!built) skeleton();
+  $('prize').textContent = G.prize;
+  $('badge').textContent = `🏆 Призовых мест: ${G.winners_count}`;
+  $('count').textContent = G.participants_count;
+  if (G.image_url !== lastImg) { lastImg = G.image_url; $('nft').src = G.image_url; }
+
+  // победный баннер
+  $('banner').style.display = (G.status === 'finished' && G.is_winner) ? 'block' : 'none';
+
+  // победители
+  const wb = $('winBox');
+  if (G.status === 'finished') {
+    wb.style.display = 'block';
+    $('winList').innerHTML = G.winners.length ? G.winners.map(w => `
+      <div class="row ${w.user_id === me ? 'me' : ''}">
+        ${avatar(w)}
+        <div class="who"><b>${esc(w.name)}</b><span>${w.username ? '@' + esc(w.username) : 'без username'}</span></div>
+        <div class="place">${PLACE[w.place] || (w.place + ' место')}</div>
+      </div>`).join('') : '<div class="empty">В этом розыгрыше никто не участвовал.</div>';
+  } else wb.style.display = 'none';
+
+  // участники
+  $('plistIn').innerHTML = G.participants.length ? G.participants.map(p => `
+    <div class="row">${avatar(p)}<div class="who"><b>${esc(p.name)}</b><span>${p.username ? '@' + esc(p.username) : ''}</span></div></div>`).join('')
+    : '<div class="empty">Пока никого нет — станьте первым!</div>';
+  const pl = $('plist'); if ($('acc').classList.contains('open')) pl.style.maxHeight = pl.scrollHeight + 'px';
+
+  renderTimer();
+  renderButton();
+}
+
+function renderTimer() {
+  if (!G) return;
+  const box = $('timerBox');
+  if (G.status === 'finished') { box.innerHTML = '<div class="done">🏁 Розыгрыш завершён</div>'; box.dataset.mode = 'done'; return; }
+  const target = (G.status === 'scheduled' ? G.start_at : G.end_at) * 1000;
+  let ms = Math.max(0, target - nowMs());
+  const waiting = G.status === 'active' && ms === 0;
+  if (waiting) { box.innerHTML = '<div class="done">⏳ Подводим итоги…</div>'; box.dataset.mode = 'wait'; return; }
+  const s = Math.floor(ms / 1000), d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+  const p = n => String(n).padStart(2, '0');
+  if (box.dataset.mode !== 'run' + G.status) {
+    box.dataset.mode = 'run' + G.status;
+    box.innerHTML = `<div class="cap" id="tcap"></div><div class="cells">
+      <div class="cell"><b id="td">0</b><i>дн</i></div><div class="cell"><b id="th">0</b><i>час</i></div>
+      <div class="cell"><b id="tm">0</b><i>мин</i></div><div class="cell"><b id="ts">0</b><i>сек</i></div></div>`;
+  }
+  $('tcap').textContent = G.status === 'scheduled' ? 'До начала' : 'До конца розыгрыша';
+  $('td').textContent = d; $('th').textContent = p(h); $('tm').textContent = p(m); $('ts').textContent = p(sec);
+}
+
+function renderButton() {
+  const bar = $('bar'), b = $('joinBtn');
+  bar.style.display = 'block'; b.className = 'main';
+  const ended = G.status === 'active' && nowMs() >= G.end_at * 1000;
+  if (G.status === 'finished') { bar.style.display = 'none'; return; }
+  if (G.status === 'scheduled') { b.textContent = '⏳ Розыгрыш ещё не начался'; b.disabled = true; return; }
+  if (ended) { b.textContent = '⏳ Подводим итоги…'; b.disabled = true; return; }
+  if (G.joined) { b.textContent = '✅ Вы участвуете!'; b.classList.add('ok'); b.disabled = true; return; }
+  b.textContent = joining ? 'Проверяем…' : '🎉 Участвовать'; b.disabled = joining;
+}
+
+async function load(silent) {
+  try {
+    G = await api('/api/giveaway/' + gid);
+    offset = G.server_time * 1000 - Date.now();
+    render();
+  } catch (e) {
+    if (!silent || !G) showMsg(e.status === 401 ? '🔒 Откройте розыгрыш через Telegram — по кнопке в канале.' : (e.status === 404 ? 'Розыгрыш не найден.' : 'Не удалось загрузить данные. Попробуйте позже.'));
+  }
+}
+
+function showMsg(t) { built = false; $('bar').style.display = 'none'; $('root').innerHTML = `<div class="msg glass">${esc(t)}</div>`; }
+
+async function join() {
+  if (joining || !G) return;
+  joining = true; renderButton();
+  try {
+    const d = await api(`/api/giveaway/${gid}/join`, {method: 'POST'});
+    if (d.ok) {
+      G.joined = true; G.participants_count = d.participants_count;
+      confetti(); if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+      closeModal();
+      await load(true);
+    } else if (d.error === 'not_subscribed') {
+      channelUrl = d.channel_url || ''; $('modal').classList.add('show');
+      if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('warning');
+    } else { toast(d.message || 'Не удалось присоединиться'); if (d.error === 'closed') load(true); }
+  } catch (e) { toast('Ошибка сети. Попробуйте ещё раз.'); }
+  joining = false; renderButton();
+}
+function closeModal() { $('modal').classList.remove('show'); }
+$('joinBtn').onclick = join;
+$('subClose').onclick = closeModal;
+$('subCheck').onclick = join;
+$('subBtn').onclick = () => {
+  if (!channelUrl) { toast('Откройте наш канал и подпишитесь'); return; }
+  if (tg && tg.openTelegramLink && channelUrl.startsWith('https://t.me/')) tg.openTelegramLink(channelUrl); else window.open(channelUrl, '_blank');
+};
+
+// ---------- конфетти ----------
+function confetti() {
+  const cv = $('confetti'), x = cv.getContext('2d');
+  cv.width = innerWidth; cv.height = innerHeight;
+  const cols = ['#7c5cff', '#35c4ff', '#ffc83d', '#ff5c93', '#34d399', '#fff'];
+  const ps = Array.from({length: 160}, () => ({
+    x: cv.width / 2, y: cv.height * .65, vx: (Math.random() - .5) * 16, vy: -Math.random() * 18 - 6,
+    s: 5 + Math.random() * 6, c: cols[Math.random() * cols.length | 0], r: Math.random() * 6, vr: (Math.random() - .5) * .4, life: 0
+  }));
+  (function f() {
+    x.clearRect(0, 0, cv.width, cv.height); let alive = false;
+    ps.forEach(p => {
+      p.vy += .5; p.x += p.vx; p.y += p.vy; p.r += p.vr; p.life++;
+      if (p.y < cv.height + 20 && p.life < 160) {
+        alive = true; x.save(); x.translate(p.x, p.y); x.rotate(p.r); x.globalAlpha = Math.max(0, 1 - p.life / 160);
+        x.fillStyle = p.c; x.fillRect(-p.s / 2, -p.s / 2, p.s, p.s * .6); x.restore();
+      }
+    });
+    if (alive) requestAnimationFrame(f); else x.clearRect(0, 0, cv.width, cv.height);
+  })();
+}
+
+// ---------- запуск ----------
+if (!gid) {
+  showMsg('Откройте розыгрыш по кнопке «Участвовать / Итоги» под постом в канале.');
+} else {
+  load(false);
+  let prevStatus = null;
+  setInterval(() => {
+    if (!G) return;
+    renderTimer();
+    if (G.status === 'active' && nowMs() >= G.end_at * 1000 && prevStatus !== 'waiting') { prevStatus = 'waiting'; renderButton(); }
+  }, 1000);
+  setInterval(() => { if (!document.hidden) load(true); }, G ? 6000 : 6000);
+}
+</script>
+</body>
+</html>
