@@ -42,6 +42,32 @@ CREATE TABLE IF NOT EXISTS winners (
     name TEXT,
     PRIMARY KEY (giveaway_id, place)
 );
+CREATE TABLE IF NOT EXISTS auctions (
+    id SERIAL PRIMARY KEY,
+    prize TEXT NOT NULL,
+    image_file_id TEXT,
+    image_name TEXT,
+    min_bid INTEGER NOT NULL,
+    step INTEGER NOT NULL,
+    start_at BIGINT NOT NULL,
+    end_at BIGINT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    channel_message_id BIGINT,
+    created_at BIGINT NOT NULL,
+    window_sec INTEGER NOT NULL DEFAULT 0
+);
+ALTER TABLE auctions ADD COLUMN IF NOT EXISTS window_sec INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS bids (
+    id SERIAL PRIMARY KEY,
+    auction_id INTEGER NOT NULL,
+    user_id BIGINT NOT NULL,
+    username TEXT,
+    name TEXT,
+    amount INTEGER NOT NULL,
+    charge_id TEXT UNIQUE NOT NULL,
+    status TEXT NOT NULL,
+    created_at BIGINT NOT NULL
+);
 """
 
 
@@ -149,4 +175,98 @@ async def get_winners(gid: int):
         rows = await c.fetch(
             "SELECT place, user_id, username, name FROM winners WHERE giveaway_id = $1 ORDER BY place", gid
         )
+        return [dict(r) for r in rows]
+
+
+# ============================ АУКЦИОНЫ ============================
+async def create_auction(prize, image_file_id, image_name, min_bid, step, start_at, end_at, window_sec=0) -> int:
+    async with _pool.acquire() as c:
+        return await c.fetchval(
+            "INSERT INTO auctions (prize, image_file_id, image_name, min_bid, step, start_at, end_at, status, created_at, window_sec) "
+            "VALUES ($1,$2,$3,$4,$5,$6,$7,'active',$8,$9) RETURNING id",
+            prize, image_file_id, image_name, min_bid, step, start_at, end_at, int(time.time()), window_sec,
+        )
+
+
+async def get_auction(aid: int):
+    async with _pool.acquire() as c:
+        return _d(await c.fetchrow("SELECT * FROM auctions WHERE id = $1", aid))
+
+
+async def set_auction_published(aid: int, message_id: int):
+    async with _pool.acquire() as c:
+        await c.execute("UPDATE auctions SET channel_message_id = $1 WHERE id = $2", message_id, aid)
+
+
+async def auction_leader(aid: int):
+    async with _pool.acquire() as c:
+        return _d(await c.fetchrow(
+            "SELECT * FROM bids WHERE auction_id = $1 AND status IN ('leading','won') ORDER BY amount DESC LIMIT 1", aid))
+
+
+async def auction_bids(aid: int, limit: int = 20):
+    async with _pool.acquire() as c:
+        rows = await c.fetch(
+            "SELECT user_id, username, name, amount, created_at FROM bids WHERE auction_id = $1 "
+            "AND status IN ('leading','outbid','refunded','won') ORDER BY amount DESC LIMIT $2", aid, limit)
+        return [dict(r) for r in rows]
+
+
+async def place_bid(aid, user_id, username, name, amount, charge_id, now):
+    """Атомарно принимает оплаченную ставку. Возвращает (ok, предыдущий_лидер, причина)."""
+    async with _pool.acquire() as c:
+        async with c.transaction():
+            a = await c.fetchrow("SELECT * FROM auctions WHERE id = $1 FOR UPDATE", aid)
+            if await c.fetchval("SELECT 1 FROM bids WHERE charge_id = $1", charge_id):
+                return False, None, "dup"
+            if not a or a["status"] != "active" or a["end_at"] <= now:
+                return False, None, "closed"
+            prev = await c.fetchrow("SELECT * FROM bids WHERE auction_id = $1 AND status = 'leading'", aid)
+            need = a["min_bid"] if not prev else prev["amount"] + a["step"]
+            if amount < need:
+                return False, None, "low"
+            if prev:
+                await c.execute("UPDATE bids SET status = 'outbid' WHERE id = $1", prev["id"])
+            await c.execute(
+                "INSERT INTO bids (auction_id, user_id, username, name, amount, charge_id, status, created_at) "
+                "VALUES ($1,$2,$3,$4,$5,$6,'leading',$7)", aid, user_id, username, name, amount, charge_id, now)
+            if a["window_sec"]:  # режим «без лимита»: после каждой ставки заново N секунд на перебив
+                await c.execute("UPDATE auctions SET end_at = $1 WHERE id = $2", now + a["window_sec"], aid)
+            return True, (dict(prev) if prev else None), ""
+
+
+async def set_bid_status(bid_id: int, status: str):
+    async with _pool.acquire() as c:
+        await c.execute("UPDATE bids SET status = $1 WHERE id = $2", status, bid_id)
+
+
+async def bids_by_status(aid: int, status: str):
+    async with _pool.acquire() as c:
+        rows = await c.fetch("SELECT * FROM bids WHERE auction_id = $1 AND status = $2", aid, status)
+        return [dict(r) for r in rows]
+
+
+async def finish_auction(aid: int, now: int):
+    async with _pool.acquire() as c:
+        async with c.transaction():
+            a = await c.fetchrow("UPDATE auctions SET status = 'finished' WHERE id = $1 AND status = 'active' AND end_at <= $2 RETURNING *", aid, now + 1)
+            if not a:
+                return None
+            w = await c.fetchrow("SELECT * FROM bids WHERE auction_id = $1 AND status = 'leading'", aid)
+            if w:
+                await c.execute("UPDATE bids SET status = 'won' WHERE id = $1", w["id"])
+                w = dict(w)
+                w["status"] = "won"
+            return dict(a), w
+
+
+async def list_auctions_by_status(statuses):
+    async with _pool.acquire() as c:
+        rows = await c.fetch("SELECT * FROM auctions WHERE status = ANY($1::text[]) ORDER BY id", list(statuses))
+        return [dict(r) for r in rows]
+
+
+async def recent_auctions(limit: int = 5):
+    async with _pool.acquire() as c:
+        rows = await c.fetch("SELECT * FROM auctions ORDER BY id DESC LIMIT $1", limit)
         return [dict(r) for r in rows]
