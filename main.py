@@ -28,7 +28,9 @@ from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    LabeledPrice,
     Message,
+    PreCheckoutQuery,
     WebAppInfo,
 )
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -57,7 +59,10 @@ if CHANNEL_ID_RAW.lstrip("-").isdigit():
 else:
     CHANNEL_ID = CHANNEL_ID_RAW
 
-KYIV = ZoneInfo("Europe/Kyiv")
+try:
+    KYIV = ZoneInfo("Europe/Kyiv")
+except Exception:  # старые базы часовых поясов
+    KYIV = ZoneInfo("Europe/Kiev")
 MSK = ZoneInfo("Europe/Moscow")
 # В каком часовом поясе админ вводит время (переменная INPUT_TZ: "MSK" по умолчанию или "KYIV")
 INPUT_TZ_NAME = os.getenv("INPUT_TZ", "MSK").strip().upper()
@@ -252,6 +257,9 @@ async def restore_jobs():
             else:
                 schedule_publish(g["id"], g["start_at"])
         schedule_finish(g["id"], g["end_at"])
+    for a in await db.list_auctions_by_status(("active",)):
+        if a["end_at"] < NO_END:
+            schedule_auction_finish(a["id"], a["end_at"])
     log.info("Jobs restored")
 
 
@@ -262,7 +270,8 @@ def admin_help() -> str:
         f"<i>Видна только админам. Ваш доступ: ID {ADMIN_ID}</i>\n\n"
         "<b>Команды</b>\n"
         "/create — создать розыгрыш\n"
-        "/list — последние розыгрыши и статусы\n"
+        "/list — последние розыгрыши, аукционы и статусы\n"
+        "/auction — создать аукцион (ставки в ⭐)\n"
         "/cancel — отменить создание\n"
         "/admin — эта инструкция\n\n"
         "<b>Как создать розыгрыш (/create)</b>\n"
@@ -275,6 +284,17 @@ def admin_help() -> str:
         "<b>Что происходит дальше</b>\n"
         "• В нужное время пост уходит в канал с кнопкой «Участвовать / Итоги»\n"
         "• По окончании бот сам выбирает победителей случайно, правит пост, пишет победителям в личку и присылает отчёт сюда\n\n"
+        "<b>🔨 Как сделать аукцион (/auction)</b>\n"
+        "1️⃣ Название лота\n"
+        "2️⃣ Фото лота (как фото, не файлом)\n"
+        "3️⃣ Стартовая ставка в ⭐ (например 10)\n"
+        "4️⃣ Длительность: 1 ч / 3 ч / 24 ч, своё в минутах или ♾ «Без лимита»\n"
+        "5️⃣ Предпросмотр → «✅ Запустить»: пост сразу уходит в канал\n"
+        "• Участник жмёт «🔨 Сделать ставку», вписывает число ⭐ и оплачивает. Ставка всегда выше текущей минимум на 1 ⭐ (лидер 60 → можно от 61)\n"
+        "• ♾ «Без лимита»: у аукциона нет конца, после каждой ставки идут 3 минуты на перебив. Если никто не перебил — лидер выигрывает\n"
+        "• Звёзды списываются сразу. Когда ставку перебивают, предыдущему лидеру звёзды сами возвращаются\n"
+        "• В конце побеждает самая высокая ставка: бот правит пост, пишет победителю и присылает вам отчёт. Приз отправляете вы\n"
+        "• Баланс звёзд бота смотрите в @BotFather; условия вывода — в правилах Telegram\n\n"
         "<b>Важно</b>\n"
         "• Бот должен быть админом канала (публикация и редактирование сообщений)\n"
         "• Участвовать могут только подписчики канала\n"
@@ -324,14 +344,19 @@ async def cmd_cancel(message: Message, state: FSMContext):
 @admin_router.message(Command("list"))
 async def cmd_list(message: Message):
     items = await db.recent_giveaways(10)
-    if not items:
-        await message.answer("Розыгрышей пока нет. Создайте первый: /create")
+    auctions = await db.recent_auctions(5)
+    if not items and not auctions:
+        await message.answer("Розыгрышей и аукционов пока нет. Создайте первый: /create или /auction")
         return
     names = {"scheduled": "⏳ запланирован", "active": "🟢 идёт", "finished": "🏁 завершён"}
     lines = []
     for g in items:
         n = await db.count_participants(g["id"])
         lines.append(f"<b>#{g['id']}</b> {esc(g['prize'])}\n{names.get(g['status'], g['status'])} • 👥 {n} • до {fmt_dt(g['end_at'])}")
+    for a in auctions:
+        lead = await db.auction_leader(a["id"])
+        st = "🟢 идёт" if a["status"] == "active" else "🏁 завершён"
+        lines.append(f"🔨 <b>Аукцион #{a['id']}</b> {esc(a['prize'])}\n{st} • " + (f"лидер {lead['amount']} ⭐" if lead else "ставок нет") + f" • до {auction_end_text(a)}")
     await message.answer("\n\n".join(lines))
 
 
@@ -508,8 +533,11 @@ def open_kb(gid: int) -> InlineKeyboardMarkup:
 
 
 @user_router.message(CommandStart())
-async def cmd_start(message: Message, command: CommandObject):
+async def cmd_start(message: Message, command: CommandObject, state: FSMContext):
     arg = (command.args or "").strip()
+    if arg.startswith("a") and arg[1:].isdigit():
+        await show_auction(message, state, int(arg[1:]))
+        return
     gid = int(arg) if arg.isdigit() else None
     if gid is None:
         g = await db.latest_active()
@@ -662,6 +690,440 @@ async def api_image(gid: int):
     if not os.path.exists(path):
         try:
             await bot.download(g["image_file_id"], destination=path)
+        except Exception:
+            raise HTTPException(status_code=404)
+    return FileResponse(path, media_type="image/jpeg")
+
+
+# ============================ АУКЦИОН ============================
+BID_STEP = 1  # ставка должна быть минимум на 1 ⭐ выше текущей
+NO_END = 4102444800  # «конца пока нет» (режим без лимита до первой ставки)
+CHAIN_SECONDS = 180  # режим без лимита: 3 минуты на перебив
+
+
+def fmt_t(ts: int) -> str:
+    return f"{datetime.fromtimestamp(ts, INPUT_TZ):%H:%M:%S} ({'Киев' if INPUT_TZ is KYIV else 'МСК'})"
+
+
+def auction_end_text(a: dict) -> str:
+    if a.get("window_sec") and a["end_at"] >= NO_END:
+        return f"без лимита — {a['window_sec'] // 60} мин на перебив после каждой ставки"
+    return fmt_dt(a["end_at"])
+
+
+def auction_link(aid: int) -> str:
+    if MINIAPP_SHORTNAME:
+        return f"https://t.me/{BOT_USERNAME}/{MINIAPP_SHORTNAME}?startapp=a{aid}"
+    return f"https://t.me/{BOT_USERNAME}?start=a{aid}"
+
+
+def need_bid(a: dict, leader: dict | None) -> int:
+    return a["min_bid"] if not leader else leader["amount"] + a["step"]
+
+
+def auction_caption(a: dict, leader: dict | None, finished: bool = False) -> str:
+    if finished:
+        res = f"🥇 Победитель: {mention(leader)} — <b>{leader['amount']} ⭐</b>" if leader else "😔 Ставок не было."
+        return f"🏁 <b>АУКЦИОН ЗАВЕРШЁН!</b>\n\n🏆 Лот: <b>{esc(a['prize'])}</b>\n{res}"
+    lead = f"🔥 Лидер: {mention(leader)} — <b>{leader['amount']} ⭐</b>" if leader else "🔥 Ставок пока нет"
+    if a.get("window_sec"):
+        tail = (f"⏳ Лидер выиграет, если никто не перебьёт до <b>{fmt_t(a['end_at'])}</b>" if leader
+                else f"⏱ Время не ограничено: после каждой ставки <b>{a['window_sec'] // 60} мин</b> на перебив")
+    else:
+        tail = f"⏰ Конец: <b>{fmt_dt(a['end_at'])}</b>"
+    return (
+        "🔨 <b>АУКЦИОН ОТ KLEIN GIVEAWAYS!</b>\n\n"
+        f"🏆 Лот: <b>{esc(a['prize'])}</b>\n"
+        f"💰 Стартовая ставка: <b>{a['min_bid']} ⭐</b>\n"
+        f"{lead}\n"
+        f"{tail}\n\n"
+        "Ставки — в Mini App по кнопке ниже 👇"
+    )
+
+
+def auction_kb(aid: int, finished: bool) -> InlineKeyboardMarkup:
+    text = "🏁 Итоги" if finished else "🔨 Сделать ставку"
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=text, url=auction_link(aid))]])
+
+
+def schedule_auction_finish(aid: int, ts: int):
+    ts = max(ts, int(time.time()) + 15)
+    scheduler.add_job(
+        finish_auction_job, "date", run_date=datetime.fromtimestamp(ts, timezone.utc),
+        args=[aid], id=f"afin_{aid}", replace_existing=True, misfire_grace_time=86400,
+    )
+
+
+async def update_auction_post(aid: int):
+    a = await db.get_auction(aid)
+    if not a or not a["channel_message_id"]:
+        return
+    try:
+        await bot.edit_message_caption(
+            chat_id=CHANNEL_ID, message_id=a["channel_message_id"],
+            caption=auction_caption(a, await db.auction_leader(aid), finished=a["status"] == "finished"),
+            reply_markup=auction_kb(aid, a["status"] == "finished"),
+        )
+    except Exception as e:
+        if "not modified" not in str(e):
+            log.warning("auction post edit failed: %s", e)
+
+
+async def refund_stars(user_id: int, charge_id: str) -> bool:
+    try:
+        await bot.refund_star_payment(user_id=user_id, telegram_payment_charge_id=charge_id)
+        return True
+    except Exception as e:
+        log.warning("refund failed: %s", e)
+        return False
+
+
+async def refund_bid(b: dict) -> bool:
+    if await refund_stars(b["user_id"], b["charge_id"]):
+        await db.set_bid_status(b["id"], "refunded")
+        return True
+    return False
+
+
+async def handle_paid_bid(user_id: int, username, name: str, aid: int, amount: int, charge_id: str) -> str:
+    """Оплаченная ставка: 'ok' | 'low' | 'closed' | 'dup'."""
+    ok, prev, reason = await db.place_bid(aid, user_id, username, name, amount, charge_id, int(time.time()))
+    if reason == "dup":
+        return "dup"
+    if not ok:
+        if not await refund_stars(user_id, charge_id):
+            await notify_admins(f"⚠️ Не удалось вернуть {amount} ⭐ пользователю <code>{user_id}</code> (аукцион #{aid}). Charge: <code>{esc(charge_id)}</code>")
+        return reason
+    a = await db.get_auction(aid)
+    if a.get("window_sec"):
+        schedule_auction_finish(aid, a["end_at"])
+    if prev:
+        if await refund_bid(prev):
+            try:
+                await bot.send_message(prev["user_id"], f"⚠️ Вашу ставку <b>{prev['amount']} ⭐</b> в аукционе «{esc(a['prize'])}» перебили. Звёзды возвращены. Можно поставить больше!")
+            except Exception:
+                pass
+        else:
+            await notify_admins(f"⚠️ Не удалось вернуть {prev['amount']} ⭐ пользователю <code>{prev['user_id']}</code> (аукцион #{aid}). Charge: <code>{esc(prev['charge_id'])}</code>")
+    await update_auction_post(aid)
+    return "ok"
+
+
+async def finish_auction_job(aid: int):
+    res = await db.finish_auction(aid, int(time.time()))
+    if not res:
+        return
+    a, winner = res
+    for b in await db.bids_by_status(aid, "outbid"):  # добиваем невозвращённые
+        await refund_bid(b)
+    await update_auction_post(aid)
+    if winner:
+        try:
+            await bot.send_message(
+                winner["user_id"],
+                f"🎉 <b>Поздравляем! Вы выиграли аукцион!</b>\n\n🏆 Лот: <b>{esc(a['prize'])}</b>\n💰 Ваша ставка: <b>{winner['amount']} ⭐</b>\n\nАдминистратор скоро свяжется с вами для передачи приза.",
+            )
+            notified = ""
+        except Exception:
+            notified = "\n⚠️ Не удалось написать в личку — свяжитесь вручную."
+        await notify_admins(f"🏁 <b>Аукцион #{aid} завершён</b>\n🏆 {esc(a['prize'])}\n🥇 {mention(winner)} (<code>{winner['user_id']}</code>) — <b>{winner['amount']} ⭐</b>{notified}")
+    else:
+        await notify_admins(f"🏁 Аукцион #{aid} («{esc(a['prize'])}») завершён — ставок не было.")
+
+
+async def publish_auction(aid: int):
+    a = await db.get_auction(aid)
+    msg = await bot.send_photo(CHANNEL_ID, a["image_file_id"], caption=auction_caption(a, None), reply_markup=auction_kb(aid, False))
+    await db.set_auction_published(aid, msg.message_id)
+
+
+# ---------- админ: создание аукциона ----------
+class Auc(StatesGroup):
+    prize = State()
+    photo = State()
+    min_bid = State()
+    duration = State()
+    duration_custom = State()
+    confirm = State()
+
+
+@admin_router.message(Command("auction"))
+async def cmd_auction(message: Message, state: FSMContext):
+    await state.clear()
+    await state.set_state(Auc.prize)
+    await message.answer("🔨 <b>Аукцион. Шаг 1/4.</b> Введите название лота\n\nОтмена: /cancel")
+
+
+@admin_router.message(Auc.prize, F.text)
+async def auc_prize(message: Message, state: FSMContext):
+    t = message.text.strip()
+    if not t or len(t) > 200:
+        await message.answer("Введите текст до 200 символов.")
+        return
+    await state.update_data(prize=t)
+    await state.set_state(Auc.photo)
+    await message.answer("🖼 <b>Шаг 2/4.</b> Отправьте фото лота (как фото, не файлом).")
+
+
+@admin_router.message(Auc.photo, F.photo)
+async def auc_photo(message: Message, state: FSMContext):
+    photo = message.photo[-1]
+    name = f"{uuid.uuid4().hex}.jpg"
+    await bot.download(photo, destination=os.path.join(UPLOAD_DIR, name))
+    await state.update_data(file_id=photo.file_id, image_name=name)
+    await state.set_state(Auc.min_bid)
+    await message.answer("💰 <b>Шаг 3/4.</b> Стартовая ставка в ⭐ (целое число, например 10)")
+
+
+@admin_router.message(Auc.photo)
+async def auc_photo_bad(message: Message):
+    await message.answer("❗ Нужно отправить именно фотографию.")
+
+
+@admin_router.message(Auc.min_bid, F.text)
+async def auc_min(message: Message, state: FSMContext):
+    t = message.text.strip()
+    if not t.isdigit() or not (1 <= int(t) <= 100000):
+        await message.answer("❗ Введите целое число от 1 до 100000.")
+        return
+    await state.update_data(min_bid=int(t))
+    await state.set_state(Auc.duration)
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="1 час", callback_data="adur:60"),
+         InlineKeyboardButton(text="3 часа", callback_data="adur:180"),
+         InlineKeyboardButton(text="24 часа", callback_data="adur:1440")],
+        [InlineKeyboardButton(text="✏️ Своё время (в минутах)", callback_data="adur:custom")],
+        [InlineKeyboardButton(text="♾ Без лимита (3 мин на перебив)", callback_data="adur:chain")],
+    ])
+    await message.answer("⏳ <b>Шаг 4/4.</b> Сколько длится аукцион?\n♾ «Без лимита»: после каждой ставки 3 минуты на перебив; если никто не перебил — лидер выигрывает.", reply_markup=kb)
+
+
+@admin_router.callback_query(Auc.duration, F.data.startswith("adur:"))
+async def auc_duration_cb(cb: CallbackQuery, state: FSMContext):
+    val = cb.data.split(":")[1]
+    await cb.answer()
+    if val == "custom":
+        await state.set_state(Auc.duration_custom)
+        await cb.message.answer("Введите длительность в минутах числом (например: <code>90</code>)")
+        return
+    if val == "chain":
+        await state.update_data(duration=0, window=CHAIN_SECONDS)
+    else:
+        await state.update_data(duration=int(val), window=0)
+    await auc_preview(cb.message, state)
+
+
+@admin_router.message(Auc.duration_custom, F.text)
+async def auc_duration_text(message: Message, state: FSMContext):
+    t = message.text.strip()
+    if not t.isdigit() or not (1 <= int(t) <= 525600):
+        await message.answer("❗ Введите целое число минут (от 1 до 525600).")
+        return
+    await state.update_data(duration=int(t), window=0)
+    await auc_preview(message, state)
+
+
+async def auc_preview(target: Message, state: FSMContext):
+    d = await state.get_data()
+    end = int(time.time()) + d["duration"] * 60 if d["duration"] else NO_END
+    a = {"prize": d["prize"], "min_bid": d["min_bid"], "step": BID_STEP, "end_at": end, "window_sec": d.get("window", 0)}
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ Запустить", callback_data="alaunch"),
+        InlineKeyboardButton(text="❌ Отмена", callback_data="aabort"),
+    ]])
+    await state.set_state(Auc.confirm)
+    await target.answer_photo(d["file_id"], caption=auction_caption(a, None) + "\n\n— — —\n👁 <b>Предпросмотр</b> (старт сразу после подтверждения)", reply_markup=kb)
+
+
+@admin_router.callback_query(Auc.confirm, F.data == "aabort")
+async def auc_abort(cb: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await cb.answer("Отменено")
+    try:
+        await cb.message.edit_reply_markup()
+    except Exception:
+        pass
+    await cb.message.answer("❌ Создание аукциона отменено.")
+
+
+@admin_router.callback_query(Auc.confirm, F.data == "alaunch")
+async def auc_launch(cb: CallbackQuery, state: FSMContext):
+    d = await state.get_data()
+    await state.clear()
+    await cb.answer("Запускаю…")
+    try:
+        await cb.message.edit_reply_markup()
+    except Exception:
+        pass
+    now = int(time.time())
+    window = d.get("window", 0)
+    end = now + d["duration"] * 60 if d["duration"] else NO_END
+    aid = await db.create_auction(d["prize"], d["file_id"], d["image_name"], d["min_bid"], BID_STEP, now, end, window)
+    try:
+        await publish_auction(aid)
+    except Exception as e:
+        log.exception("auction publish failed")
+        await cb.message.answer(f"❌ Не удалось опубликовать аукцион: <code>{esc(e)}</code>\nПроверьте CHANNEL_ID и права бота в канале.")
+        return
+    if window:
+        await cb.message.answer(f"🔨 Аукцион #{aid} запущен без лимита! Таймер ({window // 60} мин) стартует после первой ставки и обновляется после каждой новой.")
+    else:
+        schedule_auction_finish(aid, end)
+        await cb.message.answer(f"🔨 Аукцион #{aid} запущен! Итоги: {fmt_dt(end)}")
+
+
+# ---------- участники: ставка в чате с ботом ----------
+class Bid(StatesGroup):
+    amount = State()
+
+
+async def show_auction(message: Message, state: FSMContext, aid: int):
+    a = await db.get_auction(aid)
+    if not a:
+        await message.answer("Аукцион не найден.")
+        return
+    leader = await db.auction_leader(aid)
+    if a["status"] != "active" or time.time() >= a["end_at"]:
+        await message.answer(auction_caption(a, leader, finished=True))
+        return
+    need = need_bid(a, leader)
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🔨 Открыть в Mini App", web_app=WebAppInfo(url=f"{WEBAPP_URL}/?auction_id={aid}"))
+    ]])
+    await state.set_state(Bid.amount)
+    await state.update_data(aid=aid)
+    await message.answer(
+        f"🔨 <b>{esc(a['prize'])}</b>\n"
+        + (f"🔥 Лидер: <b>{leader['amount']} ⭐</b>\n" if leader else "Ставок пока нет.\n")
+        + f"⏰ Конец: {auction_end_text(a)}\n\n"
+        f"Отправьте число — вашу ставку в ⭐ (минимум <b>{need}</b>) — или откройте Mini App.",
+        reply_markup=kb,
+    )
+
+
+@user_router.message(Bid.amount, F.text)
+async def bid_amount(message: Message, state: FSMContext):
+    aid = (await state.get_data()).get("aid")
+    t = message.text.strip()
+    a = await db.get_auction(aid) if aid else None
+    if not a or a["status"] != "active" or time.time() >= a["end_at"]:
+        await state.clear()
+        await message.answer("Аукцион уже завершён.")
+        return
+    if not t.isdigit() or int(t) > 100000:
+        await message.answer("❗ Отправьте целое число звёзд, например <code>25</code>.")
+        return
+    need = need_bid(a, await db.auction_leader(aid))
+    if int(t) < need:
+        await message.answer(f"❗ Ставка должна быть не меньше <b>{need} ⭐</b>.")
+        return
+    amount = int(t)
+    await message.answer_invoice(
+        title=f"Ставка: {a['prize']}"[:32], description=f"Ставка {amount} ⭐ в аукционе «{a['prize']}»"[:250],
+        payload=f"bid:{aid}:{amount}", currency="XTR", prices=[LabeledPrice(label="Ставка", amount=amount)],
+    )
+
+
+# ---------- оплата (общая для бота и Mini App) ----------
+def parse_bid_payload(payload: str):
+    try:
+        kind, aid, amount = payload.split(":")
+        return (int(aid), int(amount)) if kind == "bid" else None
+    except Exception:
+        return None
+
+
+@user_router.pre_checkout_query()
+async def pre_checkout(q: PreCheckoutQuery):
+    parsed = parse_bid_payload(q.invoice_payload)
+    ok, err = False, "Ставка устарела. Звёзды не списаны."
+    if parsed:
+        aid, amount = parsed
+        a = await db.get_auction(aid)
+        if a and a["status"] == "active" and time.time() < a["end_at"]:
+            if amount >= need_bid(a, await db.auction_leader(aid)):
+                ok = True
+            else:
+                err = "Вашу ставку уже перебили. Звёзды не списаны — поставьте больше."
+        else:
+            err = "Аукцион завершён. Звёзды не списаны."
+    await q.answer(ok=ok, error_message=None if ok else err)
+
+
+@user_router.message(F.successful_payment)
+async def on_paid(message: Message, state: FSMContext):
+    sp = message.successful_payment
+    parsed = parse_bid_payload(sp.invoice_payload)
+    if not parsed:
+        return
+    aid, amount = parsed
+    u = message.from_user
+    name = user_fullname({"first_name": u.first_name, "last_name": u.last_name})
+    res = await handle_paid_bid(u.id, u.username, name, aid, amount, sp.telegram_payment_charge_id)
+    if res == "ok":
+        await message.answer(f"✅ Ставка <b>{amount} ⭐</b> принята — вы лидер! Если вас перебьют, звёзды вернутся автоматически.")
+    elif res in ("low", "closed"):
+        await message.answer("⚠️ Ставка не прошла: её успели перебить или аукцион закончился. Звёзды возвращены.")
+    await state.clear()
+
+
+# ---------- Mini App API ----------
+async def auction_payload(a: dict, user_id: int) -> dict:
+    leader = await db.auction_leader(a["id"])
+    bids = await db.auction_bids(a["id"], 20)
+    return {
+        "id": a["id"], "prize": a["prize"], "status": a["status"], "kind": "auction",
+        "image_url": f"/static/uploads/{a['image_name']}" if a["image_name"] else f"/api/auction/{a['id']}/image",
+        "min_bid": a["min_bid"], "need": need_bid(a, leader), "end_at": a["end_at"], "window_sec": a["window_sec"], "server_time": int(time.time()),
+        "leader": public_user(leader) | {"amount": leader["amount"]} if leader else None,
+        "i_lead": bool(leader and leader["user_id"] == user_id),
+        "is_winner": a["status"] == "finished" and bool(leader and leader["user_id"] == user_id),
+        "bids": [public_user(b) | {"amount": b["amount"]} for b in bids],
+    }
+
+
+@app.get("/api/auction/{aid}")
+async def api_auction(aid: int, request: Request):
+    user = auth(request)
+    a = await db.get_auction(aid)
+    if not a:
+        raise HTTPException(status_code=404, detail="Аукцион не найден")
+    return await auction_payload(a, user["id"])
+
+
+@app.post("/api/auction/{aid}/invoice")
+async def api_auction_invoice(aid: int, request: Request):
+    user = auth(request)
+    a = await db.get_auction(aid)
+    if not a:
+        raise HTTPException(status_code=404, detail="Аукцион не найден")
+    if a["status"] != "active" or time.time() >= a["end_at"]:
+        return {"ok": False, "error": "closed", "message": "Аукцион завершён"}
+    try:
+        amount = int((await request.json()).get("amount"))
+    except Exception:
+        return {"ok": False, "error": "bad", "message": "Введите целое число звёзд"}
+    need = need_bid(a, await db.auction_leader(aid))
+    if amount > 100000:
+        return {"ok": False, "error": "bad", "message": "Слишком большая ставка"}
+    if amount < need:
+        return {"ok": False, "error": "low", "need": need, "message": f"Минимальная ставка сейчас — {need} ⭐"}
+    link = await bot.create_invoice_link(
+        title=f"Ставка: {a['prize']}"[:32], description=f"Ставка {amount} ⭐ в аукционе «{a['prize']}»"[:250],
+        payload=f"bid:{aid}:{amount}", currency="XTR", prices=[LabeledPrice(label="Ставка", amount=amount)],
+    )
+    return {"ok": True, "link": link}
+
+
+@app.get("/api/auction/{aid}/image")
+async def api_auction_image(aid: int):
+    a = await db.get_auction(aid)
+    if not a:
+        raise HTTPException(status_code=404)
+    path = os.path.join(UPLOAD_DIR, a["image_name"] or f"{uuid.uuid4().hex}.jpg")
+    if not os.path.exists(path):
+        try:
+            await bot.download(a["image_file_id"], destination=path)
         except Exception:
             raise HTTPException(status_code=404)
     return FileResponse(path, media_type="image/jpeg")
