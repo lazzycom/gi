@@ -86,6 +86,13 @@ button.ghost{width:100%;padding:14px;border-radius:16px;background:var(--glass);
 #confetti{position:fixed;inset:0;pointer-events:none;z-index:30}
 .toast{position:fixed;left:50%;top:18px;transform:translate(-50%,-80px);padding:12px 18px;border-radius:14px;background:rgba(30,34,54,.96);border:1px solid var(--glass-b);z-index:40;transition:transform .35s;max-width:90%;font-size:14px}
 .toast.show{transform:translate(-50%,0)}
+.bidrow{display:flex;gap:10px}
+.bidrow input{flex:1;min-width:0;padding:14px;border-radius:16px;border:1px solid var(--glass-b);background:rgba(255,255,255,.06);color:var(--text);font-size:18px;font-weight:700;outline:none}
+.bidrow input:focus{border-color:var(--accent)}
+.bidrow button.main{width:auto;padding:14px 18px;font-size:16px;white-space:nowrap}
+.hint{margin-top:10px;font-size:13px;color:var(--muted)}
+.lead{display:flex;align-items:center;gap:12px}
+.lead .amt{margin-left:auto;font-size:22px;font-weight:800;color:var(--gold);white-space:nowrap}
 .msg{padding:60px 20px;text-align:center;color:var(--muted)}
 .skeleton{height:420px;border-radius:24px;background:linear-gradient(100deg,rgba(255,255,255,.04) 30%,rgba(255,255,255,.1) 50%,rgba(255,255,255,.04) 70%);background-size:300% 100%;animation:sk 1.4s linear infinite}
 @keyframes sk{to{background-position:-300% 0}}
@@ -120,7 +127,10 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 const qs = new URLSearchParams(location.search);
-let gid = (qs.get('giveaway_id') || (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '').replace(/\D/g, '');
+const sp = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '';
+let aid = (qs.get('auction_id') || (sp.charAt(0) === 'a' ? sp.slice(1) : '')).replace(/\D/g, '');
+let gid = aid ? '' : (qs.get('giveaway_id') || sp).replace(/\D/g, '');
+let A = null;
 
 let G = null, offset = 0, joining = false, lastImg = '', channelUrl = '', built = false, me = 0;
 if (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) me = tg.initDataUnsafe.user.id;
@@ -237,22 +247,23 @@ function render() {
 }
 
 function renderTimer() {
-  if (!G) return;
+  const X = A || G; if (!X) return;
   const box = $('timerBox');
-  if (G.status === 'finished') { box.innerHTML = '<div class="done">🏁 Розыгрыш завершён</div>'; box.dataset.mode = 'done'; return; }
-  const target = (G.status === 'scheduled' ? G.start_at : G.end_at) * 1000;
+  if (A && A.window_sec && !A.leader && A.status === 'active') { box.innerHTML = '<div class="done">⏳ Таймер стартует после первой ставки</div>'; box.dataset.mode = 'nolead'; return; }
+  if (X.status === 'finished') { box.innerHTML = '<div class="done">🏁 ' + (A ? 'Аукцион' : 'Розыгрыш') + ' завершён</div>'; box.dataset.mode = 'done'; return; }
+  const target = (X.status === 'scheduled' ? X.start_at : X.end_at) * 1000;
   let ms = Math.max(0, target - nowMs());
-  const waiting = G.status === 'active' && ms === 0;
+  const waiting = X.status === 'active' && ms === 0;
   if (waiting) { box.innerHTML = '<div class="done">⏳ Подводим итоги…</div>'; box.dataset.mode = 'wait'; return; }
   const s = Math.floor(ms / 1000), d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
   const p = n => String(n).padStart(2, '0');
-  if (box.dataset.mode !== 'run' + G.status) {
-    box.dataset.mode = 'run' + G.status;
+  if (box.dataset.mode !== 'run' + X.status) {
+    box.dataset.mode = 'run' + X.status;
     box.innerHTML = `<div class="cap" id="tcap"></div><div class="cells">
       <div class="cell"><b id="td">0</b><i>дн</i></div><div class="cell"><b id="th">0</b><i>час</i></div>
       <div class="cell"><b id="tm">0</b><i>мин</i></div><div class="cell"><b id="ts">0</b><i>сек</i></div></div>`;
   }
-  $('tcap').textContent = G.status === 'scheduled' ? 'До начала' : 'До конца розыгрыша';
+  $('tcap').textContent = X.status === 'scheduled' ? 'До начала' : (A ? (A.window_sec ? 'Лидер выиграет, если никто не перебьёт' : 'До конца аукциона') : 'До конца розыгрыша');
   $('td').textContent = d; $('th').textContent = p(h); $('tm').textContent = p(m); $('ts').textContent = p(sec);
 }
 
@@ -277,7 +288,7 @@ async function load(silent) {
   }
 }
 
-function showMsg(t) { built = false; $('bar').style.display = 'none'; $('root').innerHTML = `<div class="msg glass">${esc(t)}</div>`; }
+function showMsg(t) { built = false; lastImg = ''; $('bar').style.display = 'none'; $('root').innerHTML = `<div class="msg glass">${esc(t)}</div>`; }
 
 async function join() {
   if (joining || !G) return;
@@ -327,8 +338,100 @@ function confetti() {
   })();
 }
 
+// ---------- аукцион ----------
+function auctionSkeleton() {
+  $('root').innerHTML = `
+  <div class="card glass">
+    <div class="stage"><div class="frame" id="frame"><img id="nft" alt="Лот"></div></div>
+    <div class="prize" id="prize"></div>
+    <span class="badge" id="badge"></span>
+  </div>
+  <div class="timer glass" id="timerBox"></div>
+  <div class="section glass"><h3>🔥 Текущий лидер</h3><div id="leadBox"></div></div>
+  <div class="section glass" id="bidBox">
+    <h3>🔨 Ваша ставка</h3>
+    <div class="bidrow"><input id="bidIn" type="number" inputmode="numeric" min="1" step="1" placeholder="Сколько ⭐?"><button class="main" id="bidBtn">Поставить ⭐</button></div>
+    <div class="hint" id="bidHint"></div>
+  </div>
+  <div class="section glass"><h3>📜 Ставки</h3><div id="bidList"></div></div>`;
+  built = true;
+  const frame = $('frame');
+  const move = e => {
+    const r = frame.getBoundingClientRect(), p = e.touches ? e.touches[0] : e;
+    const x = (p.clientX - r.left) / r.width - .5, y = (p.clientY - r.top) / r.height - .5;
+    frame.style.transform = `rotateY(${x * 16}deg) rotateX(${-y * 16}deg) scale(1.02)`;
+  };
+  frame.addEventListener('pointermove', move); frame.addEventListener('touchmove', move, {passive: true});
+  ['pointerleave', 'touchend', 'pointerup'].forEach(ev => frame.addEventListener(ev, () => frame.style.transform = ''));
+  const img = $('nft');
+  img.onload = () => glowFrom(img);
+  img.onerror = () => { if (!img.dataset.fb) { img.dataset.fb = '1'; img.src = `/api/auction/${aid}/image?t=${Date.now()}`; } };
+  $('bidBtn').onclick = bid;
+}
+
+function renderAuction() {
+  if (!A) return;
+  if (!built) auctionSkeleton();
+  $('prize').textContent = A.prize;
+  $('badge').textContent = `💰 Старт: ${A.min_bid} ⭐`;
+  if (A.image_url !== lastImg) { lastImg = A.image_url; $('nft').src = A.image_url; }
+  $('banner').textContent = '🎉 Поздравляем! Вы выиграли аукцион!';
+  $('banner').style.display = A.is_winner ? 'block' : 'none';
+  $('leadBox').innerHTML = A.leader
+    ? `<div class="lead">${avatar(A.leader)}<div class="who"><b>${esc(A.leader.name)}</b><span>${A.leader.username ? '@' + esc(A.leader.username) : ''}${A.i_lead ? ' • это вы ✅' : ''}</span></div><div class="amt">${A.leader.amount} ⭐</div></div>`
+    : '<div class="empty">Ставок пока нет — станьте первым!</div>';
+  const open = A.status === 'active' && nowMs() < A.end_at * 1000;
+  $('bidBox').style.display = open ? 'block' : 'none';
+  $('bidIn').placeholder = `от ${A.need} ⭐`;
+  $('bidHint').textContent = A.i_lead ? `Вы лидируете. Чтобы перебить себя, ставьте от ${A.need} ⭐.` : `Минимальная ставка сейчас — ${A.need} ⭐. Если вас перебьют, звёзды вернутся автоматически.`;
+  $('bidList').innerHTML = A.bids.length ? A.bids.map(b => `
+    <div class="row">${avatar(b)}<div class="who"><b>${esc(b.name)}</b><span>${b.username ? '@' + esc(b.username) : ''}</span></div><div class="place">${b.amount} ⭐</div></div>`).join('')
+    : '<div class="empty">Пока пусто.</div>';
+  renderTimer();
+}
+
+async function loadAuction(silent) {
+  try {
+    A = await api('/api/auction/' + aid);
+    offset = A.server_time * 1000 - Date.now();
+    renderAuction();
+  } catch (e) {
+    if (!silent || !A) showMsg(e.status === 401 ? '🔒 Откройте аукцион через Telegram — по кнопке в канале.' : (e.status === 404 ? 'Аукцион не найден.' : 'Не удалось загрузить данные. Попробуйте позже.'));
+  }
+}
+
+async function bid() {
+  if (!A || joining) return;
+  const v = parseInt($('bidIn').value, 10);
+  if (!v || v < 1) { toast('Введите число звёзд'); return; }
+  if (v < A.need) { toast(`Минимум ${A.need} ⭐`); return; }
+  joining = true; $('bidBtn').disabled = true;
+  try {
+    const d = await api(`/api/auction/${aid}/invoice`, {method: 'POST', body: JSON.stringify({amount: v})});
+    if (!d.ok) { toast(d.message || 'Не удалось создать счёт'); await loadAuction(true); }
+    else if (tg && tg.openInvoice) {
+      tg.openInvoice(d.link, status => {
+        if (status === 'paid') {
+          confetti(); toast('Ставка оплачена ✅'); $('bidIn').value = '';
+          if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+          setTimeout(() => loadAuction(true), 1200); setTimeout(() => loadAuction(true), 3500);
+        } else if (status === 'failed') toast('Оплата не прошла');
+      });
+    } else window.open(d.link, '_blank');
+  } catch (e) { toast('Ошибка сети. Попробуйте ещё раз.'); }
+  joining = false; $('bidBtn').disabled = false;
+}
+
+function startAuction() {
+  loadAuction(false);
+  setInterval(() => { if (A) { renderTimer(); } }, 1000);
+  setInterval(() => { if (!document.hidden) loadAuction(true); }, 5000);
+}
+
 // ---------- запуск ----------
-if (!gid) {
+if (aid) {
+  startAuction();
+} else if (!gid) {
   showMsg('Откройте розыгрыш по кнопке «Участвовать / Итоги» под постом в канале.');
 } else {
   load(false);
